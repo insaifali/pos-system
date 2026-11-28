@@ -196,3 +196,7 @@ Set these in `.env`, then restart `npm run dev`:
 ## Desktop app
 
 `npm run package` builds an installer. The installed app keeps its database in the user's app-data folder, creates the tables on first start and asks for the owner account (no demo data).
+
+## License
+
+ISC © [Saif Ali](https://github.com/insaifali)
