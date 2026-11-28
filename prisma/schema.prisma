@@ -1,0 +1,185 @@
+// Kade POS — database schema (SQLite file on this computer)
+// Docs: https://pris.ly/d/prisma-schema
+//
+// SQLite has no enums, so these columns are plain text and are checked in
+// server/lib/constants.js:
+//
+//   User.role             CASHIER | MANAGER | ADMIN
+//   Promotion.type        PERCENT | AMOUNT
+//   Sale.status           PAID | UNPAID | VOIDED
+//   Payment.method        CASH | CARD | QR | BANK_TRANSFER | CREDIT
+//   Payment.status        PAID | UNPAID | REFUNDED | CANCELLED
+//   StockMovement.reason  SALE | RECEIVED | ADJUSTED | DAMAGED | RETURNED | OPENING
+
+generator client {
+  provider      = "prisma-client-js"
+  // Lets one Mac build both Intel and Apple Silicon installers.
+  binaryTargets = ["native", "windows", "darwin", "darwin-arm64"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String          @id @default(uuid())
+  name           String
+  email          String          @unique
+  passwordHash   String
+  role           String          @default("CASHIER")
+  active         Boolean         @default(true)
+  sales          Sale[]          @relation("SaleCashier")
+  voidedSales    Sale[]          @relation("SaleVoider")
+  stockMovements StockMovement[]
+  auditLogs      AuditLog[]
+  createdAt      DateTime        @default(now())
+}
+
+// Shelf section: Rice & grains, Dairy, Beverages …
+model Category {
+  id       String    @id @default(uuid())
+  name     String    @unique
+  products Product[]
+}
+
+model Product {
+  id           String          @id @default(uuid())
+  categoryId   String
+  category     Category        @relation(fields: [categoryId], references: [id])
+  name         String
+  sku          String          @unique
+  barcode      String?         @unique
+  unit         String          @default("each")
+  priceLKR     Decimal
+  costLKR      Decimal         @default(0)
+  stockQty     Int             @default(0)
+  reorderLevel Int             @default(10)
+  active       Boolean         @default(true)
+  saleLines    SaleLine[]
+  movements    StockMovement[]
+  promotions   Promotion[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+}
+
+// Price cut on one product. Only one promotion per product is live at a time
+// (checked in server/services/promotionService.js).
+model Promotion {
+  id        String    @id @default(uuid())
+  productId String
+  product   Product   @relation(fields: [productId], references: [id])
+  type      String
+  value     Decimal
+  label     String?
+  startsAt  DateTime  @default(now())
+  endsAt    DateTime?
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+}
+
+// One completed checkout at the till.
+model Sale {
+  id           String     @id @default(uuid())
+  receiptNo    String     @unique
+  cashierId    String
+  cashier      User       @relation("SaleCashier", fields: [cashierId], references: [id])
+  subtotalLKR  Decimal
+  savingsLKR   Decimal    @default(0)
+  totalLKR     Decimal
+  itemCount    Int
+  status       String     @default("PAID")
+  customerName String?
+  note         String?
+  lines        SaleLine[]
+  payment      Payment?
+  voidReason   String?
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedBy     User?      @relation("SaleVoider", fields: [voidedById], references: [id])
+  createdAt    DateTime   @default(now())
+}
+
+// A row on the receipt. Name and prices are copied at the moment of sale so
+// old receipts never change when a product is edited later.
+model SaleLine {
+  id           String  @id @default(uuid())
+  saleId       String
+  sale         Sale    @relation(fields: [saleId], references: [id])
+  productId    String
+  product      Product @relation(fields: [productId], references: [id])
+  productName  String
+  qty          Int
+  listPriceLKR Decimal
+  unitPriceLKR Decimal
+  unitCostLKR  Decimal @default(0)
+  savingsLKR   Decimal @default(0)
+  lineTotalLKR Decimal
+  promoLabel   String?
+}
+
+model Payment {
+  id          String    @id @default(uuid())
+  saleId      String    @unique
+  sale        Sale      @relation(fields: [saleId], references: [id])
+  method      String
+  status      String
+  amountLKR   Decimal
+  tenderedLKR Decimal?
+  changeLKR   Decimal?
+  reference   String?
+  createdAt   DateTime  @default(now())
+  settledAt   DateTime?
+}
+
+// Every change to a product's stock, so counts can always be explained.
+model StockMovement {
+  id        String   @id @default(uuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  change    Int
+  balance   Int
+  reason    String
+  note      String?
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+// Shop details printed on receipts (key/value).
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// Queue of local changes waiting to be copied to the cloud backup.
+model Outbox {
+  id        String   @id @default(uuid())
+  entity    String
+  entityId  String
+  operation String
+  payload   String
+  synced    Boolean  @default(false)
+  retries   Int      @default(0)
+  lastError String?
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  action    String
+  details   String?
+  createdAt DateTime @default(now())
+}
+
+// Cached plain-language summary written by Claude (optional feature).
+model AiSummary {
+  id          String   @id @default(uuid())
+  text        String
+  model       String
+  inputHash   String
+  createdAt   DateTime @default(now())
+}
